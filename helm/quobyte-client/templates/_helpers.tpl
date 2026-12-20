@@ -30,6 +30,17 @@ role: client
 {{- end }}
 
 {{/*
+Selector labels as a label selector string.
+*/}}
+{{- define "quobyte-client.selector" -}}
+  {{- $selector := list }}
+  {{- range $k, $v := include "quobyte-client.selectorLabels" . | fromYaml }}
+    {{- $selector = append $selector (printf "%s=%s" $k $v) }}
+  {{- end }}
+  {{- join "," $selector }}
+{{- end }}
+
+{{/*
 Recommended labels, plus .Values.commonLabels.
 */}}
 {{- define "quobyte-client.labels" -}}
@@ -113,6 +124,14 @@ env:
     valueFrom:
       fieldRef:
         fieldPath: metadata.labels['controller-revision-hash']
+  - name: SELECTOR
+    value: {{ include "quobyte-client.selector" . | quote }}
+  - name: RETRIES
+    value: {{ .Values.nodeUpdate.updateOnBoot.retries | quote }}
+  - name: INTERVAL
+    value: {{ .Values.nodeUpdate.rebootSentinel.intervalSeconds | quote }}
+  - name: SENTINEL
+    value: {{ printf "/host-sentinel/%s" (base .Values.nodeUpdate.rebootSentinel.path) | quote }}
   {{- with .Values.nodeUpdate.resources }}
 resources:
   {{- toYaml . | nindent 2 }}
@@ -121,23 +140,6 @@ resources:
 securityContext:
   {{- toYaml . | nindent 2 }}
   {{- end }}
-{{- end }}
-
-{{/*
-Shell function printing the newest ControllerRevision name of the DaemonSet.
-A pod is current when "${DAEMONSET}-${POD_REVISION}" equals it.
-*/}}
-{{- define "quobyte-client.nodeUpdate.latestRevision" -}}
-sa=/var/run/secrets/kubernetes.io/serviceaccount
-kc() {
-  kubectl --server="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT}" \
-    --token="$(cat "${sa}/token")" --certificate-authority="${sa}/ca.crt" "$@"
-}
-latest_revision() {
-  kc get controllerrevisions -n "${POD_NAMESPACE}" --request-timeout=10s \
-    -o jsonpath='{range .items[*]}{.revision} {.metadata.name} {.metadata.ownerReferences[0].name}{"\n"}{end}' \
-    | awk -v ds="${DAEMONSET}" '$3 == ds' | sort -n | tail -n 1 | awk '{print $2}'
-}
 {{- end }}
 
 {{/*
