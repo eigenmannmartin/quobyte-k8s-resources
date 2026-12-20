@@ -128,8 +128,13 @@ Shell function printing the newest ControllerRevision name of the DaemonSet.
 A pod is current when "${DAEMONSET}-${POD_REVISION}" equals it.
 */}}
 {{- define "quobyte-client.nodeUpdate.latestRevision" -}}
+sa=/var/run/secrets/kubernetes.io/serviceaccount
+kc() {
+  kubectl --server="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT}" \
+    --token="$(cat "${sa}/token")" --certificate-authority="${sa}/ca.crt" "$@"
+}
 latest_revision() {
-  kubectl get controllerrevisions -n "${POD_NAMESPACE}" --request-timeout=10s \
+  kc get controllerrevisions -n "${POD_NAMESPACE}" --request-timeout=10s \
     -o jsonpath='{range .items[*]}{.revision} {.metadata.name} {.metadata.ownerReferences[0].name}{"\n"}{end}' \
     | awk -v ds="${DAEMONSET}" '$3 == ds' | sort -n | tail -n 1 | awk '{print $2}'
 }
