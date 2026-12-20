@@ -43,6 +43,12 @@ quobyte:
   # (e.g. ".example.com") and falls back to the host IP if that name does not resolve.
   # If empty, the plain node name is used.
   hostnameSuffix: ""
+  # Users created in the client container at start if their uid / gid does
+  # not exist yet (replaces a custom image that only adds users).
+  localUsers: []
+  # - name: user
+  #   uid: 1000
+  #   gid: 1000
   # Host path for client minidumps.
   minidumpsHostPath: /var/lib/quobyte/.minidumps
 
@@ -109,6 +115,40 @@ serviceAccount:
   annotations: {}
   # The client does not talk to the Kubernetes API.
   automountServiceAccountToken: false
+
+# Apply client updates on node reboot instead of restarting the client under
+# running workloads. Use with daemonset.updateStrategy.type: OnDelete.
+nodeUpdate:
+  # Init container: after a (re)boot, delete the pod if it is older than the
+  # DaemonSet, so it is recreated with the current version.
+  updateOnBoot:
+    enabled: false
+    # Attempts (10 s apart) to reach the API before starting the pod as is.
+    retries: 12
+  # Sidecar: create a reboot sentinel on the host while the pod is outdated,
+  # so kured (https://kured.dev) drains and reboots the node.
+  rebootSentinel:
+    enabled: false
+    # Must match kured's --reboot-sentinel.
+    path: /var/run/reboot-required
+    intervalSeconds: 300
+  image:
+    repository: docker.io/alpine/kubectl
+    tag: "1.36.4"
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+      ephemeral-storage: 16Mi
+    limits:
+      memory: 64Mi
+      ephemeral-storage: 32Mi
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
 
 # Recommended for a node storage agent: "system-node-critical", so that the
 # client is the last pod to be evicted under node pressure.

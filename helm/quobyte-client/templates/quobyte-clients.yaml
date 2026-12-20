@@ -5,70 +5,114 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "quobyte-client.labels" . | nindent 4 }}
-    {{- with .Values.daemonset.labels }}
+{{- with .Values.daemonset.labels }}
     {{- toYaml . | nindent 4 }}
-    {{- end }}
-  {{- with (merge (dict) .Values.daemonset.annotations .Values.commonAnnotations) }}
+{{- end }}
+{{- with (merge (dict) .Values.daemonset.annotations .Values.commonAnnotations) }}
   annotations:
     {{- toYaml . | nindent 4 }}
-  {{- end }}
+{{- end }}
 spec:
+{{- if and .Values.nodeUpdate.rebootSentinel.enabled (ne (.Values.daemonset.updateStrategy.type | default "RollingUpdate") "OnDelete") }}
+  {{- fail "nodeUpdate.rebootSentinel requires daemonset.updateStrategy.type: OnDelete" }}
+{{- end }}
   selector:
     matchLabels:
       {{- include "quobyte-client.selectorLabels" . | nindent 6 }}
-  {{- with .Values.daemonset.updateStrategy }}
+{{- with .Values.daemonset.updateStrategy }}
   updateStrategy:
     {{- toYaml . | nindent 4 }}
-  {{- end }}
-  {{- with .Values.daemonset.minReadySeconds }}
+{{- end }}
+{{- with .Values.daemonset.minReadySeconds }}
   minReadySeconds: {{ . }}
-  {{- end }}
-  {{- if not (kindIs "invalid" .Values.daemonset.revisionHistoryLimit) }}
+{{- end }}
+{{- if not (kindIs "invalid" .Values.daemonset.revisionHistoryLimit) }}
   revisionHistoryLimit: {{ .Values.daemonset.revisionHistoryLimit }}
-  {{- end }}
+{{- end }}
   template:
     metadata:
-      {{- $podAnnotations := merge (dict) .Values.podAnnotations .Values.commonAnnotations }}
-      {{- if .Values.metrics.prometheusAnnotations }}
-        {{- $_ := set $podAnnotations "prometheus.io/scrape" "true" }}
-        {{- $_ := set $podAnnotations "prometheus.io/path" "/prometheus" }}
-        {{- $_ := set $podAnnotations "prometheus.io/port" (toString .Values.quobyte.httpPort) }}
-      {{- end }}
-      {{- with $podAnnotations }}
+{{- $podAnnotations := merge (dict) .Values.podAnnotations .Values.commonAnnotations }}
+{{- if .Values.metrics.prometheusAnnotations }}
+  {{- $_ := set $podAnnotations "prometheus.io/scrape" "true" }}
+  {{- $_ := set $podAnnotations "prometheus.io/path" "/prometheus" }}
+  {{- $_ := set $podAnnotations "prometheus.io/port" (toString .Values.quobyte.httpPort) }}
+{{- end }}
+{{- with $podAnnotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+{{- end }}
       labels:
         {{- include "quobyte-client.selectorLabels" . | nindent 8 }}
         {{- include "quobyte-client.labels" . | nindent 8 }}
         version: {{ .Values.quobyte.clientVersion | quote }}
-        {{- with .Values.podLabels }}
+{{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
-        {{- end }}
+{{- end }}
     spec:
-      {{- with .Values.schedulerName }}
+{{- with .Values.schedulerName }}
       schedulerName: {{ . | quote }}
-      {{- end }}
-      {{- with .Values.priorityClassName }}
+{{- end }}
+{{- with .Values.priorityClassName }}
       priorityClassName: {{ . | quote }}
-      {{- end }}
+{{- end }}
       serviceAccountName: {{ include "quobyte-client.serviceAccountName" . }}
       automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
-      {{- with .Values.imagePullSecrets }}
+{{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.podSecurityContext }}
+{{- end }}
+{{- with .Values.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- if not (kindIs "invalid" .Values.terminationGracePeriodSeconds) }}
+{{- end }}
+{{- if not (kindIs "invalid" .Values.terminationGracePeriodSeconds) }}
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
-      {{- end }}
-      {{- with .Values.extraInitContainers }}
+{{- end }}
+{{- if or .Values.nodeUpdate.updateOnBoot.enabled .Values.extraInitContainers }}
       initContainers:
+  {{- if .Values.nodeUpdate.updateOnBoot.enabled }}
+        # Deletes this pod when it is older than the DaemonSet, so a node
+        # (re)boot brings up the current client version (OnDelete strategy).
+        - name: update-on-boot
+          {{- include "quobyte-client.nodeUpdate.container" . | nindent 10 }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              {{- include "quobyte-client.nodeUpdate.latestRevision" . | nindent 14 }}
+
+              latest=""
+              for i in $(seq 1 {{ .Values.nodeUpdate.updateOnBoot.retries }}); do
+                latest="$(latest_revision)" && [ -n "${latest}" ] && break
+                echo "API not reachable yet (${i}), retrying"
+                sleep 10
+              done
+              if [ -z "${latest}" ]; then
+                echo "WARNING: cannot determine the latest revision, starting the current pod"
+                exit 0
+              fi
+              if [ "${latest}" = "${DAEMONSET}-${POD_REVISION}" ]; then
+                echo "pod is up to date (${latest})"
+                exit 0
+              fi
+              echo "pod revision ${POD_REVISION} is outdated (latest ${latest}), deleting ${POD_NAME}"
+              if ! kubectl delete pod -n "${POD_NAMESPACE}" "${POD_NAME}" --wait=false --request-timeout=10s; then
+                echo "WARNING: delete failed, starting the current pod"
+                exit 0
+              fi
+              sleep 600
+              exit 1
+          volumeMounts:
+            - name: node-update-api
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            - name: node-update-tmp
+              mountPath: /tmp
+  {{- end }}
+  {{- with .Values.extraInitContainers }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+  {{- end }}
+{{- end }}
       containers:
       - name: quobyte-client
         image: {{ include "quobyte-client.image" . | quote }}
@@ -102,45 +146,55 @@ spec:
             valueFrom:
               fieldRef:
                 fieldPath: status.hostIP
-          {{- if .Values.quobyte.httpBindPodIP }}
+{{- if .Values.quobyte.localUsers }}
+          - name: QUOBYTE_LOCAL_USERS
+            value: {{ include "quobyte-client.localUsers" . | quote }}
+{{- end }}
+{{- if .Values.quobyte.httpBindPodIP }}
           - name: MY_POD_IP
             valueFrom:
               fieldRef:
                 fieldPath: status.podIP
-          {{- end }}
-          {{- with .Values.extraEnv }}
+{{- end }}
+{{- with .Values.extraEnv }}
           {{- toYaml . | nindent 10 }}
-          {{- end }}
-        {{- with .Values.extraEnvFrom }}
+{{- end }}
+{{- with .Values.extraEnvFrom }}
         envFrom:
           {{- toYaml . | nindent 10 }}
-        {{- end }}
+{{- end }}
         ports:
           - name: http-port
             containerPort: {{ .Values.quobyte.httpPort }}
             hostPort: {{ .Values.quobyte.httpPort }}
             protocol: TCP
-        {{- with .Values.startupProbe }}
+{{- with .Values.startupProbe }}
         startupProbe:
           {{- toYaml . | nindent 10 }}
-        {{- end }}
-        {{- with .Values.readinessProbe }}
+{{- end }}
+{{- with .Values.readinessProbe }}
         readinessProbe:
           {{- toYaml . | nindent 10 }}
-        {{- end }}
-        {{- with .Values.livenessProbe }}
+{{- end }}
+{{- with .Values.livenessProbe }}
         livenessProbe:
           {{- toYaml . | nindent 10 }}
-        {{- end }}
-        {{- with .Values.resources }}
+{{- end }}
+{{- with .Values.resources }}
         resources:
           {{- toYaml . | nindent 10 }}
-        {{- end }}
+{{- end }}
         command:
           - /bin/bash
           - -xec
           - |
             ulimit -l ${QUOBYTE_MEMLOCK_LIMIT}
+
+            for user in ${QUOBYTE_LOCAL_USERS:-}; do
+              IFS=: read -r name uid gid <<< "${user}"
+              getent group "${gid}" >/dev/null || groupadd -g "${gid}" "${name}"
+              getent passwd "${uid}" >/dev/null || useradd -u "${uid}" -M -s /sbin/nologin -g "${gid}" "${name}"
+            done
 
             # Announce the node under a resolvable FQDN if a suffix is configured,
             # falling back to the host IP when the name does not resolve.
@@ -182,39 +236,70 @@ spec:
                 --minidump-path /tmp/minidumps --allow-minidump-upload \
                 ${QUOBYTE_REGISTRY}/ ${QUOBYTE_MOUNT_POINT} ${ENABLE_ACCESS_CONTEXTS}
             fi
-        {{- with .Values.securityContext }}
+{{- with .Values.securityContext }}
         securityContext:
           {{- toYaml . | nindent 10 }}
-        {{- end }}
+{{- end }}
         volumeMounts:
           - name: quobyte-mount
             mountPath: {{ .Values.quobyte.volumeMountPoint | quote }}
             mountPropagation: Bidirectional
           - name: minidumps-dir
             mountPath: /tmp/minidumps
-          {{- with .Values.extraVolumeMounts }}
+{{- with .Values.extraVolumeMounts }}
           {{- toYaml . | nindent 10 }}
-          {{- end }}
+{{- end }}
         lifecycle:
           preStop:
             exec:
               command: ["/bin/bash", "-xc", "umount -l ${QUOBYTE_MOUNT_POINT}"]
+{{- if .Values.nodeUpdate.rebootSentinel.enabled }}
+      # Creates the reboot sentinel on the host while this pod is older than the
+      # DaemonSet, so kured drains and reboots the node.
+      - name: reboot-sentinel
+        {{- include "quobyte-client.nodeUpdate.container" . | nindent 8 }}
+        command:
+          - /bin/sh
+          - -c
+          - |
+            {{- include "quobyte-client.nodeUpdate.latestRevision" . | nindent 12 }}
+
+            trap 'exit 0' TERM INT
+            sentinel="/host-sentinel/{{ base .Values.nodeUpdate.rebootSentinel.path }}"
+            while true; do
+              latest="$(latest_revision)" || latest=""
+              if [ -n "${latest}" ] && [ "${latest}" != "${DAEMONSET}-${POD_REVISION}" ] && [ ! -e "${sentinel}" ]; then
+                echo "pod revision ${POD_REVISION} is outdated (latest ${latest}), creating {{ .Values.nodeUpdate.rebootSentinel.path }}"
+                touch "${sentinel}"
+              fi
+              sleep {{ .Values.nodeUpdate.rebootSentinel.intervalSeconds }} &
+              wait $!
+            done
+        volumeMounts:
+          - name: node-update-api
+            mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+            readOnly: true
+          - name: node-update-tmp
+            mountPath: /tmp
+          - name: reboot-sentinel
+            mountPath: /host-sentinel
+{{- end }}
       hostNetwork: {{ .Values.hostNetwork }}
-      {{- with .Values.dnsPolicy }}
+{{- with .Values.dnsPolicy }}
       dnsPolicy: {{ . }}
-      {{- end }}
-      {{- with .Values.nodeSelector }}
+{{- end }}
+{{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.affinity }}
+{{- end }}
+{{- with .Values.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.tolerations }}
+{{- end }}
+{{- with .Values.tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+{{- end }}
       volumes:
       - name: quobyte-mount
         hostPath:
@@ -222,6 +307,35 @@ spec:
       - name: minidumps-dir
         hostPath:
           path: {{ .Values.quobyte.minidumpsHostPath | quote }}
-      {{- with .Values.extraVolumes }}
+{{- if include "quobyte-client.nodeUpdate.enabled" . }}
+      # API token for the nodeUpdate containers only; the client container
+      # does not get one (automountServiceAccountToken stays false).
+      - name: node-update-api
+        projected:
+          sources:
+            - serviceAccountToken:
+                path: token
+                expirationSeconds: 3607
+            - configMap:
+                name: kube-root-ca.crt
+                items:
+                  - key: ca.crt
+                    path: ca.crt
+            - downwardAPI:
+                items:
+                  - path: namespace
+                    fieldRef:
+                      fieldPath: metadata.namespace
+      - name: node-update-tmp
+        emptyDir:
+          sizeLimit: 16Mi
+{{- end }}
+{{- if .Values.nodeUpdate.rebootSentinel.enabled }}
+      - name: reboot-sentinel
+        hostPath:
+          path: {{ dir .Values.nodeUpdate.rebootSentinel.path | quote }}
+          type: Directory
+{{- end }}
+{{- with .Values.extraVolumes }}
       {{- toYaml . | nindent 6 }}
-      {{- end }}
+{{- end }}

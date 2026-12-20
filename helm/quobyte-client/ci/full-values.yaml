@@ -6,6 +6,10 @@ quobyte:
   hostnameSuffix: ".example.com"
   httpBindPodIP: false
   memlockLimit: unlimited
+  localUsers:
+    - name: user
+      uid: 1000
+      gid: 1000
 
 image:
   repository: quay.io/quobyte/quobyte-client
@@ -19,6 +23,14 @@ commonAnnotations:
 daemonset:
   updateStrategy:
     type: OnDelete
+
+nodeUpdate:
+  updateOnBoot:
+    enabled: true
+  rebootSentinel:
+    enabled: true
+  image:
+    pullPolicy: Always
 
 podLabels:
   example.com/workload: quobyte-client

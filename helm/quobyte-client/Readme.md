@@ -28,6 +28,7 @@ helm show values oci://quay.io/quobyte/charts/quobyte-client
 | `priorityClassName` | `system-node-critical` is recommended for a node storage agent |
 | `quobyte.hostnameSuffix` | Announce the client as `<node><suffix>`, falling back to the host IP if it does not resolve |
 | `quobyte.httpPort` / `quobyte.httpBindPodIP` / `quobyte.memlockLimit` / `quobyte.logLevel` | Client runtime options |
+| `quobyte.localUsers` | Users / groups created in the client container at start (instead of a custom image) |
 | `extraEnv` / `extraEnvFrom` / `extraVolumes` / `extraVolumeMounts` / `extraInitContainers` | Extend the pod spec |
 | `securityContext` / `podSecurityContext` / `startupProbe` / `readinessProbe` / `livenessProbe` | Override the defaults |
 | `metrics.prometheusAnnotations` / `metrics.podMonitor.*` | Prometheus scrape annotations and an optional prometheus-operator `PodMonitor` |
@@ -36,6 +37,23 @@ All resources carry the recommended `app.kubernetes.io/*` labels. The DaemonSet
 selector stays `role: client` and the name stays `quobyte-client-ds`, because
 selectors are immutable and a renamed DaemonSet would compete for the same
 hostPort and mount point.
+
+## Updating the client on node reboot
+
+Restarting the client restarts the FUSE mount, which breaks every workload using
+Quobyte volumes on that node. With `daemonset.updateStrategy.type: OnDelete` a new
+chart or image version is only applied when the pod is deleted. Two optional
+helpers turn that into "update on reboot":
+
+- `nodeUpdate.updateOnBoot.enabled`: an init container that deletes the pod after a
+  node (re)boot if it is older than the DaemonSet, so it comes back with the current
+  version.
+- `nodeUpdate.rebootSentinel.enabled`: a sidecar that creates
+  `nodeUpdate.rebootSentinel.path` (default `/var/run/reboot-required`) on the host
+  while the pod is outdated, so [kured](https://kured.dev) drains and reboots the node.
+
+Both use a namespaced Role to list ControllerRevisions (and delete pods for
+`updateOnBoot`). The API token is only mounted into these two containers.
 
 See [`ci/full-values.yaml`](ci/full-values.yaml) for an example that uses most options.
 

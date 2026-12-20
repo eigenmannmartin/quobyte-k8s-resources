@@ -73,6 +73,69 @@ Image pull policy. The legacy quobyte.clientImagePullPolicy wins when it is set.
 {{- end }}
 
 {{/*
+quobyte.localUsers as "name:uid:gid" entries separated by spaces.
+*/}}
+{{- define "quobyte-client.localUsers" -}}
+  {{- $users := list }}
+  {{- range .Values.quobyte.localUsers }}
+    {{- $users = append $users (printf "%s:%v:%v" .name (int .uid) (int .gid)) }}
+  {{- end }}
+  {{- join " " $users }}
+{{- end }}
+
+{{/*
+True when one of the nodeUpdate helpers is enabled.
+*/}}
+{{- define "quobyte-client.nodeUpdate.enabled" -}}
+  {{- if or .Values.nodeUpdate.updateOnBoot.enabled .Values.nodeUpdate.rebootSentinel.enabled }}true{{ end }}
+{{- end }}
+
+{{/*
+Fields shared by the nodeUpdate init container and sidecar.
+*/}}
+{{- define "quobyte-client.nodeUpdate.container" -}}
+image: {{ printf "%s:%s" .Values.nodeUpdate.image.repository .Values.nodeUpdate.image.tag | quote }}
+imagePullPolicy: {{ .Values.nodeUpdate.image.pullPolicy | quote }}
+env:
+  - name: HOME
+    value: /tmp
+  - name: DAEMONSET
+    value: {{ include "quobyte-client.fullname" . | quote }}
+  - name: POD_NAME
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.name
+  - name: POD_NAMESPACE
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.namespace
+  - name: POD_REVISION
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.labels['controller-revision-hash']
+  {{- with .Values.nodeUpdate.resources }}
+resources:
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+  {{- with .Values.nodeUpdate.securityContext }}
+securityContext:
+  {{- toYaml . | nindent 2 }}
+  {{- end }}
+{{- end }}
+
+{{/*
+Shell function printing the newest ControllerRevision name of the DaemonSet.
+A pod is current when "${DAEMONSET}-${POD_REVISION}" equals it.
+*/}}
+{{- define "quobyte-client.nodeUpdate.latestRevision" -}}
+latest_revision() {
+  kubectl get controllerrevisions -n "${POD_NAMESPACE}" --request-timeout=10s \
+    -o jsonpath='{range .items[*]}{.revision} {.metadata.name} {.metadata.ownerReferences[0].name}{"\n"}{end}' \
+    | awk -v ds="${DAEMONSET}" '$3 == ds' | sort -n | tail -n 1 | awk '{print $2}'
+}
+{{- end }}
+
+{{/*
 Name of the ServiceAccount to use.
 */}}
 {{- define "quobyte-client.serviceAccountName" -}}

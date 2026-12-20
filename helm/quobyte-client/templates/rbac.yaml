@@ -1,0 +1,42 @@
+{{- if include "quobyte-client.nodeUpdate.enabled" . }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "quobyte-client.fullname" . }}-node-update
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "quobyte-client.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["controllerrevisions"]
+    verbs: ["list"]
+  {{- if .Values.nodeUpdate.updateOnBoot.enabled }}
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "quobyte-client.fullname" . }}-node-update
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "quobyte-client.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "quobyte-client.fullname" . }}-node-update
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "quobyte-client.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
