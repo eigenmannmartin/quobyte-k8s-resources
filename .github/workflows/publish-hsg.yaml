@@ -1,0 +1,73 @@
+name: Publish (HSG)
+
+# Lives only on the hsg/release branch of the fork, not in the upstream PR.
+# Publishes the chart and mirrors its upstream images to ghcr, so the
+# registry.hpc.unisg.ch proxy can serve them.
+
+on:
+  push:
+    branches:
+      - hsg/release
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  KUBE_VERSION: "1.35.0"
+  CHART_DIR: helm/quobyte-client
+  # "<source> <target below ghcr.io/<owner>/>", one per line.
+  MIRRORS: |
+    quay.io/quobyte/quobyte-client:5.3.3 mirror/quobyte-client:5.3.3
+    docker.io/alpine/kubectl:1.36.4 mirror/kubectl:1.36.4
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: 'latest'
+
+      - name: Lint
+        run: |
+          helm lint "${CHART_DIR}" --kube-version "${KUBE_VERSION}" --set quobyte.registry=lint
+          for values in "${CHART_DIR}"/ci/*-values.yaml; do
+            helm lint "${CHART_DIR}" --kube-version "${KUBE_VERSION}" -f "${values}"
+            helm template quobyte-client "${CHART_DIR}" --kube-version "${KUBE_VERSION}" -f "${values}" > /dev/null
+          done
+
+      - name: Log in to ghcr.io
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Mirror images
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          while read -r src dst; do
+            [ -n "${src}" ] || continue
+            docker buildx imagetools create -t "ghcr.io/${owner}/${dst}" "${src}"
+            echo "- \`${src}\` -> \`ghcr.io/${owner}/${dst}\`" >> "${GITHUB_STEP_SUMMARY}"
+          done <<< "${MIRRORS}"
+
+      - name: Package and push chart
+        env:
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          version="$(yq '.version' "${CHART_DIR}/Chart.yaml")-hsg-${GITHUB_SHA::7}"
+          helm package "${CHART_DIR}" --version "${version}" -d dist
+          echo "${REGISTRY_PASSWORD}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          helm push "dist/quobyte-client-${version}.tgz" "oci://ghcr.io/${owner}/charts"
+          echo "- chart \`oci://ghcr.io/${owner}/charts/quobyte-client:${version}\`" >> "${GITHUB_STEP_SUMMARY}"
