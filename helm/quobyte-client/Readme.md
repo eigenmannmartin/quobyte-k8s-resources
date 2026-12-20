@@ -51,6 +51,8 @@ helpers turn that into "update on reboot":
 - `nodeUpdate.rebootSentinel.enabled`: a sidecar that creates
   `nodeUpdate.rebootSentinel.path` (default `/var/run/reboot-required`) on the host
   while the pod is outdated, so [kured](https://kured.dev) drains and reboots the node.
+  The directory is created if missing; a dedicated one such as `/run/quobyte-client`
+  limits the host write and can be checked with kured's `--reboot-sentinel-command`.
 
 Both use a namespaced Role to list ControllerRevisions (and delete pods for
 `updateOnBoot`). The API token is only mounted into these two containers.
