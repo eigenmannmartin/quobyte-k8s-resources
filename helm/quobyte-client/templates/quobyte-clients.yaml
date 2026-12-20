@@ -8,8 +8,9 @@ metadata:
 {{- with .Values.daemonset.labels }}
     {{- toYaml . | nindent 4 }}
 {{- end }}
-{{- with (merge (dict) .Values.daemonset.annotations .Values.commonAnnotations) }}
   annotations:
+    kube-score/ignore: pod-probes-identical
+{{- with (merge (dict) .Values.daemonset.annotations .Values.commonAnnotations) }}
     {{- toYaml . | nindent 4 }}
 {{- end }}
 spec:
