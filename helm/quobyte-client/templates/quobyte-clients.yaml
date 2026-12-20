@@ -96,7 +96,7 @@ spec:
                 exit 0
               fi
               echo "pod revision ${POD_REVISION} is outdated (latest ${latest}), deleting ${POD_NAME}"
-              if ! kubectl delete pod -n "${POD_NAMESPACE}" "${POD_NAME}" --wait=false --request-timeout=10s; then
+              if ! kc delete pod -n "${POD_NAMESPACE}" "${POD_NAME}" --wait=false --request-timeout=10s; then
                 echo "WARNING: delete failed, starting the current pod"
                 exit 0
               fi
