@@ -79,29 +79,8 @@ spec:
             - /bin/sh
             - -c
             - |
-              {{- include "quobyte-client.nodeUpdate.latestRevision" . | nindent 14 }}
-
-              latest=""
-              for i in $(seq 1 {{ .Values.nodeUpdate.updateOnBoot.retries }}); do
-                latest="$(latest_revision)" && [ -n "${latest}" ] && break
-                echo "API not reachable yet (${i}), retrying"
-                sleep 10
-              done
-              if [ -z "${latest}" ]; then
-                echo "WARNING: cannot determine the latest revision, starting the current pod"
-                exit 0
-              fi
-              if [ "${latest}" = "${DAEMONSET}-${POD_REVISION}" ]; then
-                echo "pod is up to date (${latest})"
-                exit 0
-              fi
-              echo "pod revision ${POD_REVISION} is outdated (latest ${latest}), deleting ${POD_NAME}"
-              if ! kc delete pod -n "${POD_NAMESPACE}" "${POD_NAME}" --wait=false --request-timeout=10s; then
-                echo "WARNING: delete failed, starting the current pod"
-                exit 0
-              fi
-              sleep 600
-              exit 1
+              {{- .Files.Get "files/node-update/lib.sh" | nindent 14 }}
+              {{- .Files.Get "files/node-update/update-on-boot.sh" | nindent 14 }}
           volumeMounts:
             - name: node-update-api
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
@@ -262,19 +241,8 @@ spec:
           - /bin/sh
           - -c
           - |
-            {{- include "quobyte-client.nodeUpdate.latestRevision" . | nindent 12 }}
-
-            trap 'exit 0' TERM INT
-            sentinel="/host-sentinel/{{ base .Values.nodeUpdate.rebootSentinel.path }}"
-            while true; do
-              latest="$(latest_revision)" || latest=""
-              if [ -n "${latest}" ] && [ "${latest}" != "${DAEMONSET}-${POD_REVISION}" ] && [ ! -e "${sentinel}" ]; then
-                echo "pod revision ${POD_REVISION} is outdated (latest ${latest}), creating {{ .Values.nodeUpdate.rebootSentinel.path }}"
-                touch "${sentinel}"
-              fi
-              sleep {{ .Values.nodeUpdate.rebootSentinel.intervalSeconds }} &
-              wait $!
-            done
+            {{- .Files.Get "files/node-update/lib.sh" | nindent 12 }}
+            {{- .Files.Get "files/node-update/reboot-sentinel.sh" | nindent 12 }}
         volumeMounts:
           - name: node-update-api
             mountPath: /var/run/secrets/kubernetes.io/serviceaccount

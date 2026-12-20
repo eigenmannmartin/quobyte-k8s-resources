@@ -85,6 +85,16 @@ jobs:
             helmfmt --check "$chart"
           done
 
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Check chart scripts
+        run: shellcheck helm/quobyte-client/files/*/*.sh
+
   kube-score:
     name: kube-score
     runs-on: ubuntu-latest
