@@ -129,7 +129,9 @@ nodeUpdate:
   # so kured (https://kured.dev) drains and reboots the node.
   rebootSentinel:
     enabled: false
-    # Must match kured's --reboot-sentinel.
+    # Must match kured's --reboot-sentinel. To keep the host write in its own
+    # directory, use e.g. /run/quobyte-client/reboot-required and check it with
+    # kured's --reboot-sentinel-command (plus /var/run/reboot-required).
     path: /var/run/reboot-required
     intervalSeconds: 300
   image:

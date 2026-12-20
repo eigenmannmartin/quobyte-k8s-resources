@@ -334,7 +334,7 @@ spec:
       - name: reboot-sentinel
         hostPath:
           path: {{ dir .Values.nodeUpdate.rebootSentinel.path | quote }}
-          type: Directory
+          type: DirectoryOrCreate
 {{- end }}
 {{- with .Values.extraVolumes }}
       {{- toYaml . | nindent 6 }}
