@@ -18,6 +18,13 @@ on:
       - '**.yaml'
       - '**.yml'
 
+env:
+  # Helm 4 defaults to the newest Kubernetes version it knows, which can be
+  # outside the charts' kubeVersion range. Pin the version CI validates against.
+  KUBE_VERSION: "1.34.0"
+  HELMFMT_VERSION: "0.7.2"
+  KUBE_SCORE_VERSION: "1.20.0"
+
 jobs:
   lint:
     name: Helm Lint
@@ -42,7 +49,7 @@ jobs:
               echo "Linting chart: $(basename "$dir")"
               echo "=========================================================="
               
-              if ! helm lint "$dir"; then
+              if ! helm lint "$dir" --kube-version "${KUBE_VERSION}"; then
                 echo "❌ Linting failed for $(basename "$dir")"
                 FAILED=1
               else
@@ -57,3 +64,57 @@ jobs:
             echo "One or more Helm charts failed validation."
             exit 1
           fi
+
+  helmfmt:
+    name: helmfmt
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Install helmfmt
+        run: |
+          curl -fsSL "https://github.com/digitalstudium/helmfmt/releases/download/v${HELMFMT_VERSION}/helmfmt_Linux_x86_64.tar.gz" \
+            | sudo tar -xzf - -C /usr/local/bin helmfmt
+
+      - name: Check template formatting
+        run: |
+          # Charts listed here are checked; add the others once they are formatted
+          # (run `helmfmt helm/<chart>` locally).
+          for chart in helm/quobyte-client; do
+            helmfmt --check "$chart"
+          done
+
+  kube-score:
+    name: kube-score
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: 'latest'
+
+      - name: Install kube-score
+        run: |
+          curl -fsSL -o kube-score "https://github.com/zegl/kube-score/releases/download/v${KUBE_SCORE_VERSION}/kube-score_${KUBE_SCORE_VERSION}_linux_amd64"
+          sudo install kube-score /usr/local/bin/kube-score
+
+      - name: Score quobyte-client
+        run: |
+          # The client is a privileged FUSE DaemonSet on the host: the
+          # security-context and network-policy checks cannot pass by design.
+          for values in "" helm/quobyte-client/ci/*-values.yaml; do
+            echo "=== quobyte-client ${values:-default values}"
+            helm template quobyte-client helm/quobyte-client \
+              --kube-version "${KUBE_VERSION}" ${values:+-f "$values"} \
+              | kube-score score - \
+                --ignore-container-cpu-limit \
+                --ignore-test container-security-context-privileged \
+                --ignore-test container-security-context-user-group-id \
+                --ignore-test container-security-context-readonlyrootfilesystem \
+                --ignore-test pod-networkpolicy \
+                $( [ -z "$values" ] && echo "--ignore-test container-resources --ignore-test container-ephemeral-storage-request-and-limit" )
+          done

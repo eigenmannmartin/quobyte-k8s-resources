@@ -1,0 +1,6 @@
+repos:
+  - repo: https://github.com/digitalstudium/helmfmt
+    rev: v0.7.2
+    hooks:
+      - id: helmfmt
+        files: ^helm/quobyte-client/templates/.*\.(yaml|yml|tpl)$
